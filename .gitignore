@@ -1,0 +1,97 @@
+# Operating system / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+!backend/.env.example
+backend/.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+env/
+ENV/
+
+# FastAPI / local runtime
+*.log
+logs/
+tmp/
+temp/
+uploads/
+local_storage/
+minio_data/
+
+# Node / React
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+frontend/.tsbuild/
+frontend/vite.config.js
+frontend/vite.config.d.ts
+
+# Database / local services
+*.sqlite
+*.sqlite3
+*.db
+pgdata/
+postgres-data/
+redis-data/
+
+# MRI datasets and generated masks
+*.nii
+*.nii.gz
+Model Server/UTSW-Glioma/
+Model Server/segmentation_result.nii.gz
+
+# Model artifacts / ML outputs
+*.pth
+*.pt
+*.h5
+*.keras
+*.onnx
+*.pkl
+*.joblib
+checkpoints/
+runs/
+wandb/
+mlruns/
+
+# Research notebooks and local data exports
+*.ipynb
+*.csv
+*.tsv
+*.xlsx
+*.xls
+
+# Large generated reports/media
+*.pdf
+*.mp4
+*.avi
+*.mov
+*.png
+*.jpg
+*.jpeg
+
+# Archives
+*.zip
+*.tar
+*.tar.gz
+*.7z
+*.rar
