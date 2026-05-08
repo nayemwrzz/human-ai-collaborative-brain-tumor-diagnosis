@@ -16,6 +16,7 @@ from app.repositories.segmentation_repository import SegmentationRepository
 from app.schemas.assignment import AssignmentCreate, AssignmentRead
 from app.schemas.case import CaseFileForAssignmentRead, CaseInfoRead
 from app.core.config import settings
+from app.services.ai_client_service import AiWorkflowService
 from app.services.storage_service import StorageService
 
 
@@ -77,14 +78,14 @@ class AssignmentService:
 
     def _assignment_read(self, assignment: Assignment, current_user: User, *, include_download_urls: bool) -> AssignmentRead:
         case = assignment.case
-        input_files = [case_file for case_file in case.files if case_file.modality_type.code in {"FLAIR", "T1CE"}]
+        input_files = self._original_viewer_files(case.files)
         draft = self.segmentation_repository.latest_for_assignment(assignment.id, is_final=False)
         final = self.segmentation_repository.latest_for_assignment(assignment.id, is_final=True)
         review = self.diagnostic_repository.final_for_assignment(assignment.id)
         metric_result = self._metric_result_for_assignment(assignment)
+        ai_result = None
         if current_user.role.code == "AI_POWERED_EXPERT" and assignment.study_arm.ai_visible:
-            # TODO: expose AI outputs here after AI-assisted workflow is implemented.
-            pass
+            ai_result = AiWorkflowService(self.db).get_ai_result_for_assignment(assignment, current_user)
         metadata = assignment.metadata_json or {}
         slice_indices = metadata.get("annotation_slice_indices")
         if not isinstance(slice_indices, list) or not slice_indices:
@@ -149,7 +150,28 @@ class AssignmentService:
             expert_final_grade_id=review.expert_final_grade_id if review else None,
             expert_notes=review.notes if review else None,
             metrics=metric_result,
+            ai_result=ai_result,
         )
+
+    @staticmethod
+    def _original_viewer_files(case_files) -> list:
+        exact_filenames = {
+            "FLAIR": "brain_flair.nii.gz",
+            "T1CE": "brain_t1ce.nii.gz",
+        }
+        selected = {}
+        for case_file in case_files:
+            if case_file.storage_object.is_deleted:
+                continue
+            modality = case_file.modality_type.code
+            expected_filename = exact_filenames.get(modality)
+            if not expected_filename:
+                continue
+            filename = case_file.storage_object.original_filename or case_file.storage_object.object_key.rsplit("/", 1)[-1]
+            basename = filename.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+            if basename == expected_filename:
+                selected[modality] = case_file
+        return [selected[modality] for modality in ("FLAIR", "T1CE") if modality in selected]
 
     def _metric_result_for_assignment(self, assignment: Assignment):
         segmentation = self.db.scalar(

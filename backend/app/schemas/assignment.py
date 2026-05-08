@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.schemas.ai import AiResultRead
 from app.schemas.case import CaseFileForAssignmentRead, CaseInfoRead
 from app.schemas.metrics import MetricResultRead
 
@@ -45,6 +46,7 @@ class AssignmentRead(BaseModel):
     expert_final_grade_id: int | None = Field(default=None, serialization_alias="expertFinalGradeId")
     expert_notes: str | None = Field(default=None, serialization_alias="expertNotes")
     metrics: MetricResultRead | None = None
+    ai_result: AiResultRead | None = Field(default=None, serialization_alias="aiResult")
 
 
 class AssignmentDetailRead(AssignmentRead):

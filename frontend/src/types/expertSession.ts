@@ -26,6 +26,14 @@ export interface ExpertSessionCase {
   classificationCorrect?: boolean | null;
   gradeCorrect?: boolean | null;
   gradeAbsoluteError?: number | null;
+  aiDiceScore?: number | null;
+  reviewedDiceScore?: number | null;
+  diceImprovement?: number | null;
+  aiIouScore?: number | null;
+  reviewedIouScore?: number | null;
+  iouImprovement?: number | null;
+  aiClassificationCorrect?: boolean | null;
+  aiGradeCorrect?: boolean | null;
 }
 
 export interface ExpertSessionSummary {
@@ -47,6 +55,14 @@ export interface ExpertSessionSummary {
   totalSessionTimeSeconds?: number | null;
   avgTimePerCaseSeconds?: number | null;
   avgTimePerSliceSeconds?: number | null;
+  avgAiDice?: number | null;
+  avgReviewedDice?: number | null;
+  avgDiceImprovement?: number | null;
+  avgAiIou?: number | null;
+  avgReviewedIou?: number | null;
+  avgIouImprovement?: number | null;
+  aiClassificationAccuracy?: number | null;
+  aiGradeAccuracy?: number | null;
   startedAt: string;
 }
 

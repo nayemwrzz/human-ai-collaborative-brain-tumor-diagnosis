@@ -40,6 +40,14 @@ class ExpertSessionCaseRead(BaseModel):
     classification_correct: bool | None = Field(default=None, serialization_alias="classificationCorrect")
     grade_correct: bool | None = Field(default=None, serialization_alias="gradeCorrect")
     grade_absolute_error: int | None = Field(default=None, serialization_alias="gradeAbsoluteError")
+    ai_dice_score: float | None = Field(default=None, serialization_alias="aiDiceScore")
+    reviewed_dice_score: float | None = Field(default=None, serialization_alias="reviewedDiceScore")
+    dice_improvement: float | None = Field(default=None, serialization_alias="diceImprovement")
+    ai_iou_score: float | None = Field(default=None, serialization_alias="aiIouScore")
+    reviewed_iou_score: float | None = Field(default=None, serialization_alias="reviewedIouScore")
+    iou_improvement: float | None = Field(default=None, serialization_alias="iouImprovement")
+    ai_classification_correct: bool | None = Field(default=None, serialization_alias="aiClassificationCorrect")
+    ai_grade_correct: bool | None = Field(default=None, serialization_alias="aiGradeCorrect")
 
 
 class ExpertSessionSummaryRead(BaseModel):
@@ -61,6 +69,14 @@ class ExpertSessionSummaryRead(BaseModel):
     total_session_time_seconds: float | None = Field(default=None, serialization_alias="totalSessionTimeSeconds")
     avg_time_per_case_seconds: float | None = Field(default=None, serialization_alias="avgTimePerCaseSeconds")
     avg_time_per_slice_seconds: float | None = Field(default=None, serialization_alias="avgTimePerSliceSeconds")
+    avg_ai_dice: float | None = Field(default=None, serialization_alias="avgAiDice")
+    avg_reviewed_dice: float | None = Field(default=None, serialization_alias="avgReviewedDice")
+    avg_dice_improvement: float | None = Field(default=None, serialization_alias="avgDiceImprovement")
+    avg_ai_iou: float | None = Field(default=None, serialization_alias="avgAiIou")
+    avg_reviewed_iou: float | None = Field(default=None, serialization_alias="avgReviewedIou")
+    avg_iou_improvement: float | None = Field(default=None, serialization_alias="avgIouImprovement")
+    ai_classification_accuracy: float | None = Field(default=None, serialization_alias="aiClassificationAccuracy")
+    ai_grade_accuracy: float | None = Field(default=None, serialization_alias="aiGradeAccuracy")
     started_at: datetime = Field(serialization_alias="startedAt")
 
 

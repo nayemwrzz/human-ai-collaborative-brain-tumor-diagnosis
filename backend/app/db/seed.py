@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.config import settings
 from app.core.database import SessionLocal
@@ -24,10 +24,12 @@ from app.services.storage_service import StorageService
 
 
 def upsert_lookup(db, model, values: list[dict]) -> None:
-    for index, value in enumerate(values, start=1):
+    next_id = int(db.scalar(select(func.max(model.id))) or 0) + 1
+    for value in values:
         row = db.scalar(select(model).where(model.code == value["code"]))
         if row is None:
-            row = model(id=index, **value)
+            row = model(id=next_id, **value)
+            next_id += 1
             db.add(row)
         else:
             for key, item in value.items():
@@ -100,6 +102,10 @@ def seed_lookups(db) -> None:
         TumorType,
         [
             {"code": "GLIOMA", "name": "Glioma", "is_active": True, "description": None},
+            {"code": "ASTROCYTOMA", "name": "Astrocytoma", "is_active": True, "description": "AI model glioma subtype"},
+            {"code": "GLIOBLASTOMA", "name": "Glioblastoma", "is_active": True, "description": "AI model glioma subtype"},
+            {"code": "OLIGOASTROCYTOMA", "name": "Oligoastrocytoma", "is_active": True, "description": "AI model glioma subtype"},
+            {"code": "OLIGODENDROGLIOMA", "name": "Oligodendroglioma", "is_active": True, "description": "AI model glioma subtype"},
             {"code": "MENINGIOMA", "name": "Meningioma", "is_active": True, "description": None},
             {"code": "PITUITARY", "name": "Pituitary", "is_active": True, "description": None},
             {"code": "OTHER", "name": "Other", "is_active": True, "description": None},

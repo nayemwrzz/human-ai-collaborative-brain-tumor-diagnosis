@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -46,6 +46,25 @@ def session_detail(
     db: Session = Depends(get_db),
 ) -> ExpertSessionDetailRead:
     return ExpertSessionService(db).get_session(session_id, current_user)
+
+
+@router.post("/sessions/{session_id}/finish", response_model=ExpertSessionSummaryRead, response_model_by_alias=True)
+def finish_session(
+    session_id: UUID,
+    current_user: User = Depends(require_expert_user),
+    db: Session = Depends(get_db),
+) -> ExpertSessionSummaryRead:
+    return ExpertSessionService(db).finish_session(session_id, current_user)
+
+
+@router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_session(
+    session_id: UUID,
+    current_user: User = Depends(require_expert_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    ExpertSessionService(db).delete_session(session_id, current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/sessions/{session_id}/cases/{case_id}", response_model=AssignmentRead, response_model_by_alias=True)

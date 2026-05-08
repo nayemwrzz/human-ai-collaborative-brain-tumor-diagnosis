@@ -1,4 +1,5 @@
 import type { PerSliceDice } from "./metrics";
+import type { AiResult } from "./ai";
 
 export type AssignmentStatus = "ASSIGNED" | "IN_PROGRESS" | "SUBMITTED" | "COMPLETED" | "APPROVED" | "REJECTED" | "CANCELLED" | "NOT_STARTED" | "PARTIALLY_SUBMITTED";
 export type Modality = "FLAIR" | "T1CE";
@@ -63,4 +64,5 @@ export interface Assignment {
     segmentationMetricId?: string | null;
     diagnosticMetricId?: string | null;
   } | null;
+  aiResult?: AiResult | null;
 }

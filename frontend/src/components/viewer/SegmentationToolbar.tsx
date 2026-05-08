@@ -1,4 +1,4 @@
-import { Brush, Eraser, PenLine, RotateCcw, RotateCw, Trash2 } from "lucide-react";
+import { Brush, Eraser, Hand } from "lucide-react";
 
 import { Button } from "../ui/Button";
 import type { Modality } from "../../types/assignment";
@@ -14,17 +14,13 @@ interface SegmentationToolbarProps {
   onToolChange: (tool: SegmentationTool) => void;
   onBrushSizeChange: (value: number) => void;
   onMaskOpacityChange: (value: number) => void;
-  onUndo: () => void;
-  onRedo: () => void;
-  onClearMask: () => void;
-  onClearFullMask: () => void;
   disabled?: boolean;
 }
 
 const tools: Array<{ value: SegmentationTool; label: string; icon: typeof Brush }> = [
   { value: "BRUSH", label: "Brush", icon: Brush },
   { value: "ERASER", label: "Eraser", icon: Eraser },
-  { value: "PEN", label: "Pen", icon: PenLine },
+  { value: "HAND", label: "Hand", icon: Hand },
 ];
 
 export function SegmentationToolbar({
@@ -37,10 +33,6 @@ export function SegmentationToolbar({
   onToolChange,
   onBrushSizeChange,
   onMaskOpacityChange,
-  onUndo,
-  onRedo,
-  onClearMask,
-  onClearFullMask,
   disabled = false,
 }: SegmentationToolbarProps) {
   return (
@@ -65,12 +57,13 @@ export function SegmentationToolbar({
         <div className="grid grid-cols-3 gap-2 lg:grid-cols-1">
           {tools.map((tool) => {
             const Icon = tool.icon;
+            const isEditingTool = tool.value !== "HAND";
             return (
               <Button
                 key={tool.value}
                 variant={tool.value === activeTool ? "primary" : "secondary"}
                 onClick={() => onToolChange(tool.value)}
-                disabled={disabled}
+                disabled={disabled && isEditingTool}
                 title={tool.label}
               >
                 <Icon className="h-4 w-4" />
@@ -87,8 +80,8 @@ export function SegmentationToolbar({
           <input
             className="mt-2 w-full accent-clinical-blue"
             type="range"
-            min={2}
-            max={60}
+            min={0}
+            max={10}
             value={brushSize}
             disabled={disabled}
             onChange={(event) => onBrushSizeChange(Number(event.target.value))}
@@ -110,23 +103,6 @@ export function SegmentationToolbar({
         </label>
       </section>
 
-      <section className="mt-6 grid grid-cols-3 gap-2">
-        <Button variant="secondary" onClick={onUndo} title="Undo" disabled={disabled}>
-          <RotateCcw className="h-4 w-4" />
-        </Button>
-        <Button variant="secondary" onClick={onRedo} title="Redo" disabled={disabled}>
-          <RotateCw className="h-4 w-4" />
-        </Button>
-        <Button variant="danger" onClick={onClearMask} title="Clear current slice mask" disabled={disabled}>
-          <Trash2 className="h-4 w-4" />
-        </Button>
-      </section>
-
-      <section className="mt-4">
-        <Button className="w-full" variant="danger" onClick={onClearFullMask} disabled={disabled}>
-          Clear full mask
-        </Button>
-      </section>
     </div>
   );
 }

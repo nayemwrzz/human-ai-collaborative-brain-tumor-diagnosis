@@ -22,7 +22,7 @@ import nibabel as nib
 CASE_ID = "BT0005"                              # Patient case ID
 SLICE_NUMBERS = [60, 65, 70, 75, 80]            # Slices to segment
 OUTPUT_FILE = "segmentation_result.nii.gz"      # Output filename (None = don't save)
-API_URL = "http://127.0.0.1:8000"               # API server URL
+API_URL = "http://127.0.0.1:8002"               # API server URL
 DATASET_ROOT = Path(r"D:\thesis_pipeline\UTSW-Glioma")  # Dataset location
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

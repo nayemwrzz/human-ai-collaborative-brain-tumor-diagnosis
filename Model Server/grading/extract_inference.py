@@ -1,7 +1,7 @@
 """API grading check script.
 
 Runs a real-case request against the FastAPI server and verifies the predicted
-WHO grade matches the ground truth from `balanced_utsw_glioma_metadata.csv`.
+WHO grade matches the ground truth from the UTSW glioma metadata file.
 
 Usage:
     python grading/extract_inference.py                  # auto-starts server if needed
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import os
 import subprocess
 import sys
@@ -30,10 +31,10 @@ import requests
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_API_URL = os.getenv("BRAIN_TUMOR_API_URL", "http://127.0.0.1:8000")
+DEFAULT_API_URL = os.getenv("BRAIN_TUMOR_API_URL", "http://127.0.0.1:8002")
 DEFAULT_CASE_ID = os.getenv("BRAIN_TUMOR_SAMPLE_CASE", "BT0001")
-DEFAULT_METADATA = REPO_ROOT / "balanced_utsw_glioma_metadata.csv"
-DEFAULT_CASES_DIR = REPO_ROOT / "UTSW-Glioma"
+DEFAULT_METADATA = REPO_ROOT / "UTSW_Glioma_Metadata-2-1.tsv"
+DEFAULT_CASES_DIR = r"D:\\UTSW-Glioma\\UTSW-Glioma"
 
 
 def _expected_grade_label_from_numeric(grade_value: float) -> str:
@@ -44,12 +45,16 @@ def _expected_grade_label_from_numeric(grade_value: float) -> str:
     return mapping[grade_int]
 
 
-def find_expected_grade_label(metadata_csv: Path, case_id: str) -> Optional[str]:
-    if not metadata_csv.exists():
-        raise FileNotFoundError(f"Metadata CSV not found: {metadata_csv}")
+def _metadata_delimiter(metadata_path: Path) -> str:
+    return "\t" if metadata_path.suffix.lower() == ".tsv" else ","
 
-    with metadata_csv.open("r", newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
+
+def find_expected_grade_label(metadata_path: Path, case_id: str) -> Optional[str]:
+    if not metadata_path.exists():
+        raise FileNotFoundError(f"Metadata file not found: {metadata_path}")
+
+    with metadata_path.open("r", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f, delimiter=_metadata_delimiter(metadata_path))
         for row in reader:
             subject = (row.get("Subject ID") or "").strip()
             if subject != case_id:
@@ -139,7 +144,7 @@ def _start_server(api_url: str) -> subprocess.Popen:
         "--host",
         "127.0.0.1",
         "--port",
-        "8000",
+        "8002",
     ]
 
     return subprocess.Popen(
@@ -221,7 +226,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--endpoint", choices=["full", "grade"], default="full", help="Which endpoint to call")
     parser.add_argument("--case", default=DEFAULT_CASE_ID, help="Case ID folder name (default: %(default)s)")
     parser.add_argument("--tta", type=int, default=3, help="TTA rounds to use (default: %(default)s)")
-    parser.add_argument("--metadata", default=str(DEFAULT_METADATA), help="Path to metadata CSV")
+    parser.add_argument("--metadata", default=str(DEFAULT_METADATA), help="Path to metadata CSV/TSV")
     parser.add_argument("--cases-dir", default=str(DEFAULT_CASES_DIR), help="Path to cases folder")
     parser.add_argument(
         "--no-start-server",
@@ -249,7 +254,7 @@ def main(argv: list[str]) -> int:
         except Exception:
             if args.no_start_server:
                 raise
-            print("API not reachable/ready — starting uvicorn …")
+            print("API not reachable/ready - starting uvicorn ...")
             server_proc = _start_server(api_url)
             started_server = True
             _wait_for_server_ready(api_url, timeout_s=300)

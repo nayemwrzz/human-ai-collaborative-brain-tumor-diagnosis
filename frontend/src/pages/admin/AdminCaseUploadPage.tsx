@@ -25,6 +25,10 @@ export function AdminCaseUploadPage() {
   const gradesQuery = useQuery({ queryKey: ["whoGrades"], queryFn: getWhoGrades });
   const detections = useMemo(() => files.map(detectNiftiFileType), [files]);
   const invalidFiles = detections.filter((item) => item.validationStatus === "Invalid");
+  const visibleTumorTypes = useMemo(
+    () => (tumorTypesQuery.data ?? []).filter((item) => !isBroadTumorType(item.code, item.name)),
+    [tumorTypesQuery.data],
+  );
 
   useEffect(() => {
     setActiveGroundTruth(chooseDefaultGroundTruthFilename(files));
@@ -56,7 +60,6 @@ export function AdminCaseUploadPage() {
     <main className="mx-auto max-w-7xl px-6 py-8">
       <div className="mb-6">
         <h2 className="text-2xl font-semibold text-clinical-ink">Upload patient case</h2>
-        <p className="mt-1 text-sm text-clinical-muted">Files are stored as dataset/patient/filename object keys in MinIO.</p>
       </div>
       <form className="space-y-6" onSubmit={handleSubmit}>
         <section className="grid gap-4 rounded-lg border border-clinical-line bg-white p-5 shadow-sm md:grid-cols-2">
@@ -69,7 +72,7 @@ export function AdminCaseUploadPage() {
           <label className="text-sm font-semibold text-clinical-ink">Ground truth tumor type
             <select className="mt-2 h-11 w-full rounded-md border border-clinical-line px-3" value={tumorTypeId} onChange={(event) => setTumorTypeId(event.target.value)} required>
               <option value="">Select tumor type</option>
-              {tumorTypesQuery.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              {visibleTumorTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
           <label className="text-sm font-semibold text-clinical-ink">Ground truth WHO grade
@@ -104,4 +107,11 @@ export function AdminCaseUploadPage() {
       </form>
     </main>
   );
+}
+
+function isBroadTumorType(code?: string | null, name?: string | null): boolean {
+  const blocked = new Set(["PITUITARY", "GLIOMA", "MENINGIOMA", "OTHER"]);
+  const normalizedCode = (code ?? "").trim().toUpperCase();
+  const normalizedName = (name ?? "").trim().toUpperCase();
+  return blocked.has(normalizedCode) || blocked.has(normalizedName);
 }

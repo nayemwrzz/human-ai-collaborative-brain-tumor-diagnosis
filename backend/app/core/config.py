@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     ANNOTATION_SLICE_START: int = 55
     ANNOTATION_SLICE_END: int = 100
 
+    AI_API_BASE_URL: str = "http://127.0.0.1:8002"
+    AI_API_TIMEOUT_SECONDS: int = 300
+
     APP_ENV: str = "development"
 
 

@@ -11,7 +11,7 @@ This script:
 Usage examples:
   python evaluate_api.py
   python evaluate_api.py --max-cases 10
-  python evaluate_api.py --api-url http://127.0.0.1:8000 --json-out results.json
+  python evaluate_api.py --api-url http://127.0.0.1:8002 --json-out results.json
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import requests
 import nibabel as nib
 
 
-DEFAULT_API_URL = "http://127.0.0.1:8000"
+DEFAULT_API_URL = "http://127.0.0.1:8002"
 DEFAULT_DATASET_ROOT = Path(r"D:\thesis_pipeline\UTSW-Glioma")
 DEFAULT_METADATA_PATH = Path(r"D:\thesis_pipeline\UTSW_Glioma_Metadata-2-1.tsv")
 

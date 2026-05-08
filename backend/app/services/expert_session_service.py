@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -41,10 +42,10 @@ class ExpertSessionService:
                     selectinload(Case.files).selectinload(CaseFile.storage_object),
                 )
                 .where(Case.deleted_at.is_(None))
-                .order_by(Case.created_at.desc())
             )
         )
-        return [self._queue_case_read(case, user) for case in cases if self._is_case_ready(case)]
+        ready_cases = [self._queue_case_read(case, user) for case in cases if self._is_case_ready(case)]
+        return sorted(ready_cases, key=lambda case: self._natural_case_sort_key(case.case_code))
 
     def start_session(self, payload: ExpertSessionStartRequest, user: User) -> ExpertSessionRead:
         if not payload.case_ids:
@@ -148,6 +149,43 @@ class ExpertSessionService:
         )
         return ExpertSessionDetailRead(**session.model_dump(), summary=self.calculate_session_summary(session_id, user))
 
+    def finish_session(self, session_id: UUID, user: User) -> ExpertSessionSummaryRead:
+        assignments = self._assignments_for_session(session_id, user)
+        if not assignments:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+        not_submitted = [assignment.case.case_code for assignment in assignments if assignment.status.code not in {"SUBMITTED", "APPROVED"}]
+        if not_submitted:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Submit all cases before finishing the session. Pending cases: {', '.join(not_submitted)}",
+            )
+        finished_at = datetime.now(timezone.utc)
+        for assignment in assignments:
+            assignment.metadata_json = {
+                **(assignment.metadata_json or {}),
+                "expert_session_finished_at": finished_at.isoformat(),
+            }
+        self.db.commit()
+        return self.calculate_session_summary(session_id, user)
+
+    def delete_session(self, session_id: UUID, user: User) -> None:
+        assignments = self._assignments_for_session(session_id, user)
+        if not assignments:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+        cancelled_status = self.lookup_repository.assignment_status_by_code("CANCELLED")
+        if cancelled_status is None:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Assignment status lookup missing")
+        cancelled_at = datetime.now(timezone.utc)
+        for assignment in assignments:
+            assignment.status_id = cancelled_status.id
+            assignment.cancelled_at = cancelled_at
+            assignment.cancellation_reason = "Deleted by expert from session list"
+            assignment.metadata_json = {
+                **(assignment.metadata_json or {}),
+                "expert_session_deleted_at": cancelled_at.isoformat(),
+            }
+        self.db.commit()
+
     def calculate_session_summary(self, session_id: UUID, user: User) -> ExpertSessionSummaryRead:
         assignments = self._assignments_for_session(session_id, user)
         if not assignments:
@@ -165,6 +203,14 @@ class ExpertSessionService:
         grade_errors: list[int] = []
         time_values: list[float] = []
         time_per_slice_values: list[float] = []
+        ai_dice_values: list[float] = []
+        reviewed_dice_values: list[float] = []
+        dice_improvement_values: list[float] = []
+        ai_iou_values: list[float] = []
+        reviewed_iou_values: list[float] = []
+        iou_improvement_values: list[float] = []
+        ai_class_values: list[bool] = []
+        ai_grade_values: list[bool] = []
 
         for assignment in assignments:
             metrics = self._case_metrics(assignment)
@@ -186,6 +232,22 @@ class ExpertSessionService:
                 time_values.append(metrics["total_time_seconds"])
             if metrics["average_time_per_slice_seconds"] is not None:
                 time_per_slice_values.append(metrics["average_time_per_slice_seconds"])
+            if metrics["ai_dice_score"] is not None:
+                ai_dice_values.append(metrics["ai_dice_score"])
+            if metrics["reviewed_dice_score"] is not None:
+                reviewed_dice_values.append(metrics["reviewed_dice_score"])
+            if metrics["dice_improvement"] is not None:
+                dice_improvement_values.append(metrics["dice_improvement"])
+            if metrics["ai_iou_score"] is not None:
+                ai_iou_values.append(metrics["ai_iou_score"])
+            if metrics["reviewed_iou_score"] is not None:
+                reviewed_iou_values.append(metrics["reviewed_iou_score"])
+            if metrics["iou_improvement"] is not None:
+                iou_improvement_values.append(metrics["iou_improvement"])
+            if metrics["ai_classification_correct"] is not None:
+                ai_class_values.append(metrics["ai_classification_correct"])
+            if metrics["ai_grade_correct"] is not None:
+                ai_grade_values.append(metrics["ai_grade_correct"])
 
         return ExpertSessionSummaryRead(
             session_id=session_id,
@@ -206,6 +268,14 @@ class ExpertSessionService:
             total_session_time_seconds=sum(time_values) if time_values else None,
             avg_time_per_case_seconds=self._avg(time_values),
             avg_time_per_slice_seconds=self._avg(time_per_slice_values),
+            avg_ai_dice=self._avg(ai_dice_values),
+            avg_reviewed_dice=self._avg(reviewed_dice_values),
+            avg_dice_improvement=self._avg(dice_improvement_values),
+            avg_ai_iou=self._avg(ai_iou_values),
+            avg_reviewed_iou=self._avg(reviewed_iou_values),
+            avg_iou_improvement=self._avg(iou_improvement_values),
+            ai_classification_accuracy=self._accuracy(ai_class_values),
+            ai_grade_accuracy=self._accuracy(ai_grade_values),
             started_at=first.assigned_at,
         )
 
@@ -233,6 +303,14 @@ class ExpertSessionService:
                 int(metadata.get("annotation_slice_end") or settings.ANNOTATION_SLICE_END) + 1,
             ))
         return list(settings.ANNOTATION_SLICE_INDICES)
+
+    @staticmethod
+    def _natural_case_sort_key(case_code: str) -> tuple[str, int, str]:
+        value = case_code or ""
+        match = re.match(r"^(.*?)(\d+)$", value)
+        if match:
+            return (match.group(1).lower(), int(match.group(2)), value.lower())
+        return (value.lower(), -1, value.lower())
 
     def _queue_case_read(self, case: Case, user: User) -> ExpertQueueCaseRead:
         completed = self.db.scalar(
@@ -334,15 +412,39 @@ class ExpertSessionService:
         return float(sum(1 for value in values if value) / len(values)) if values else None
 
     def _case_metrics(self, assignment: Assignment) -> dict:
-        segmentation = self.db.scalar(
+        reviewed_segmentation = self.db.scalar(
             select(SegmentationMetric)
-            .where(SegmentationMetric.assignment_id == assignment.id)
+            .where(
+                SegmentationMetric.assignment_id == assignment.id,
+                SegmentationMetric.metadata_json["metric_source"].astext != "AI_ONLY",
+            )
             .order_by(SegmentationMetric.calculated_at.desc())
             .limit(1)
         )
-        diagnostic = self.db.scalar(
+        reviewed_diagnostic = self.db.scalar(
             select(DiagnosticMetric)
-            .where(DiagnosticMetric.assignment_id == assignment.id)
+            .where(
+                DiagnosticMetric.assignment_id == assignment.id,
+                DiagnosticMetric.metadata_json["metric_source"].astext != "AI_ONLY",
+            )
+            .order_by(DiagnosticMetric.calculated_at.desc())
+            .limit(1)
+        )
+        ai_segmentation = self.db.scalar(
+            select(SegmentationMetric)
+            .where(
+                SegmentationMetric.assignment_id == assignment.id,
+                SegmentationMetric.metadata_json["metric_source"].astext == "AI_ONLY",
+            )
+            .order_by(SegmentationMetric.calculated_at.desc())
+            .limit(1)
+        )
+        ai_diagnostic = self.db.scalar(
+            select(DiagnosticMetric)
+            .where(
+                DiagnosticMetric.assignment_id == assignment.id,
+                DiagnosticMetric.metadata_json["metric_source"].astext == "AI_ONLY",
+            )
             .order_by(DiagnosticMetric.calculated_at.desc())
             .limit(1)
         )
@@ -355,16 +457,28 @@ class ExpertSessionService:
         time_metadata = time_metric.metadata_json if time_metric else {}
         total_time = float(time_metric.total_elapsed_seconds) if time_metric and time_metric.total_elapsed_seconds is not None else None
         avg_time_per_slice = time_metadata.get("average_time_per_slice_seconds") if isinstance(time_metadata, dict) else None
+        ai_dice = float(ai_segmentation.dice_score) if ai_segmentation and ai_segmentation.dice_score is not None else None
+        reviewed_dice = float(reviewed_segmentation.dice_score) if reviewed_segmentation and reviewed_segmentation.dice_score is not None else None
+        ai_iou = float(ai_segmentation.iou_score) if ai_segmentation and ai_segmentation.iou_score is not None else None
+        reviewed_iou = float(reviewed_segmentation.iou_score) if reviewed_segmentation and reviewed_segmentation.iou_score is not None else None
         return {
-            "dice_score": float(segmentation.dice_score) if segmentation and segmentation.dice_score is not None else None,
-            "iou_score": float(segmentation.iou_score) if segmentation and segmentation.iou_score is not None else None,
-            "precision_score": float(segmentation.precision_score) if segmentation and segmentation.precision_score is not None else None,
-            "recall_score": float(segmentation.recall_score) if segmentation and segmentation.recall_score is not None else None,
-            "classification_correct": diagnostic.classification_correct if diagnostic else None,
-            "grade_correct": diagnostic.grading_correct if diagnostic else None,
-            "grade_absolute_error": diagnostic.grade_absolute_error if diagnostic else None,
+            "dice_score": reviewed_dice,
+            "iou_score": reviewed_iou,
+            "precision_score": float(reviewed_segmentation.precision_score) if reviewed_segmentation and reviewed_segmentation.precision_score is not None else None,
+            "recall_score": float(reviewed_segmentation.recall_score) if reviewed_segmentation and reviewed_segmentation.recall_score is not None else None,
+            "classification_correct": reviewed_diagnostic.classification_correct if reviewed_diagnostic else None,
+            "grade_correct": reviewed_diagnostic.grading_correct if reviewed_diagnostic else None,
+            "grade_absolute_error": reviewed_diagnostic.grade_absolute_error if reviewed_diagnostic else None,
             "total_time_seconds": total_time,
             "average_time_per_slice_seconds": float(avg_time_per_slice) if avg_time_per_slice is not None else None,
+            "ai_dice_score": ai_dice,
+            "reviewed_dice_score": reviewed_dice,
+            "dice_improvement": reviewed_dice - ai_dice if reviewed_dice is not None and ai_dice is not None else None,
+            "ai_iou_score": ai_iou,
+            "reviewed_iou_score": reviewed_iou,
+            "iou_improvement": reviewed_iou - ai_iou if reviewed_iou is not None and ai_iou is not None else None,
+            "ai_classification_correct": ai_diagnostic.classification_correct if ai_diagnostic else None,
+            "ai_grade_correct": ai_diagnostic.grading_correct if ai_diagnostic else None,
         }
 
     def _session_case_read(self, assignment: Assignment, index: int) -> ExpertSessionCaseRead:

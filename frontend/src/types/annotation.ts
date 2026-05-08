@@ -1,6 +1,6 @@
 import type { PerSliceDice } from "./metrics";
 
-export type SegmentationTool = "BRUSH" | "ERASER" | "PEN";
+export type SegmentationTool = "BRUSH" | "ERASER" | "HAND";
 export type TumorClass = "Glioma" | "Meningioma" | "Pituitary" | "Other";
 export type WhoGrade = "Grade 2" | "Grade 3" | "Grade 4";
 

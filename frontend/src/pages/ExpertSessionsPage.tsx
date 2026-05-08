@@ -1,7 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 
-import { getExpertSessions } from "../api/expertSessionApi";
+import { deleteExpertSession, getExpertSessions } from "../api/expertSessionApi";
 import { Button } from "../components/ui/Button";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { formatMetric, formatPercent } from "../utils/metricsFormat";
@@ -9,7 +9,20 @@ import { formatDate, formatDuration } from "../utils/time";
 
 export function ExpertSessionsPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const sessionsQuery = useQuery({ queryKey: ["expertSessions"], queryFn: getExpertSessions });
+  const deleteMutation = useMutation({
+    mutationFn: deleteExpertSession,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["expertSessions"] });
+    },
+  });
+
+  function handleDelete(sessionId: string, sessionName: string): void {
+    if (window.confirm(`Delete session "${sessionName}"? This removes it from your session list and frees its cases for a new session.`)) {
+      deleteMutation.mutate(sessionId);
+    }
+  }
 
   return (
     <main className="mx-auto max-w-7xl px-6 py-8">
@@ -51,6 +64,13 @@ export function ExpertSessionsPage() {
             <div className="mt-4 flex flex-wrap gap-2">
               <Link to={`/expert/sessions/${session.sessionId}`}><Button>Open Session</Button></Link>
               <Link to={`/expert/sessions/${session.sessionId}`}><Button variant="secondary">View Results</Button></Link>
+              <Button
+                variant="secondary"
+                onClick={() => handleDelete(session.sessionId, session.sessionName)}
+                disabled={deleteMutation.isPending}
+              >
+                Delete Session
+              </Button>
             </div>
           </section>
         ))}

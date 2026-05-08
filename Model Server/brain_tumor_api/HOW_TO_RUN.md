@@ -10,19 +10,20 @@ All inference endpoints accept NIfTI uploads (`.nii` / `.nii.gz`) via **multipar
 
 ## Run the Server
 
-From the repository root:
+Because this project folder contains a space in `Model Server`, run the API from that directory:
 
 ```bash
+cd "Model Server"
 pip install -r brain_tumor_api/requirements.txt
-python -m uvicorn brain_tumor_api.main:app --host 127.0.0.1 --port 8000
+python -m uvicorn brain_tumor_api.main:app --host 127.0.0.1 --port 8002
 ```
 
 Interactive docs (Swagger UI):
-- http://127.0.0.1:8000/docs
+- http://127.0.0.1:8002/docs
 
 ## Model Paths (Environment Variables)
 
-Defaults are defined in `brain_tumor_api/main.py`. Override if needed:
+Defaults are defined in `brain_tumor_api/config.py`. Override if needed:
 
 Windows (cmd):
 ```cmd
@@ -195,7 +196,7 @@ Form fields:
 
 ## Grade
 ```bash
-curl -X POST "http://127.0.0.1:8000/predict/grade" \
+curl -X POST "http://127.0.0.1:8002/predict/grade" \
   -F "t1_file=@/path/brain_t1.nii.gz" \
   -F "t1ce_file=@/path/brain_t1ce.nii.gz" \
   -F "t2_file=@/path/brain_t2.nii.gz" \
@@ -205,7 +206,7 @@ curl -X POST "http://127.0.0.1:8000/predict/grade" \
 
 ## Full
 ```bash
-curl -X POST "http://127.0.0.1:8000/predict/full" \
+curl -X POST "http://127.0.0.1:8002/predict/full" \
   -F "t1_file=@/path/brain_t1.nii.gz" \
   -F "t1ce_file=@/path/brain_t1ce.nii.gz" \
   -F "t2_file=@/path/brain_t2.nii.gz" \

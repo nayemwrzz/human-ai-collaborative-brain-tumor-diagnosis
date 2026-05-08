@@ -26,7 +26,7 @@ export const initialInteractionCounts: InteractionCounts = {
 export const initialAnnotationState: AnnotationState = {
   activeModality: "FLAIR",
   activeTool: "BRUSH",
-  brushSize: 18,
+  brushSize: 6,
   maskOpacity: 0.55,
   maskExists: false,
   segmentationObjectKey: null,

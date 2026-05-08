@@ -102,6 +102,9 @@ export function NiftiViewer({
   }
 
   function handlePointerDown(event: PointerEvent<HTMLCanvasElement>): void {
+    if (activeTool === "HAND") {
+      return;
+    }
     setIsDrawing(true);
     draw(event);
     onMaskEdited(activeTool);

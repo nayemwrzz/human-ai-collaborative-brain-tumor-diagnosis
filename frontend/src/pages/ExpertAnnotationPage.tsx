@@ -5,8 +5,9 @@ import { useNavigate, useParams } from "react-router-dom";
 
 import { getExpertAssignment } from "../api/assignmentApi";
 import { saveSegmentationDraft, startAnnotation, submitSegmentation } from "../api/annotationApi";
-import { getExpertSession } from "../api/expertSessionApi";
+import { finishExpertSession, getExpertSession, runAiDiagnosisForSessionCase } from "../api/expertSessionApi";
 import { getTumorTypes, getWhoGrades } from "../api/lookupApi";
+import { AIDiagnosisPanel } from "../components/ai/AIDiagnosisPanel";
 import { Button } from "../components/ui/Button";
 import { DiagnosticForm } from "../components/viewer/DiagnosticForm";
 import {
@@ -16,7 +17,9 @@ import {
 } from "../components/viewer/NiftiSliceViewer";
 import { SegmentationToolbar } from "../components/viewer/SegmentationToolbar";
 import { initialAnnotationState, type AnnotationState } from "../stores/annotationStore";
+import { getAuthSession } from "../stores/authStore";
 import type { AnnotationSubmitResponse, InteractionCounts, SegmentationTool } from "../types/annotation";
+import type { AiResult } from "../types/ai";
 import type { Modality } from "../types/assignment";
 import { formatDuration, secondsBetween } from "../utils/time";
 
@@ -43,7 +46,7 @@ function annotationReducer(state: AnnotationState, action: AnnotationAction): An
     case "SET_TOOL":
       return { ...state, activeTool: action.value };
     case "SET_BRUSH_SIZE":
-      return { ...state, brushSize: action.value };
+      return { ...state, brushSize: Math.max(0, Math.min(10, action.value)) };
     case "SET_MASK_OPACITY":
       return { ...state, maskOpacity: action.value };
     case "SET_MASK_EXISTS":
@@ -91,6 +94,8 @@ export function ExpertAnnotationPage() {
   const [sliceInfo, setSliceInfo] = useState<SliceInfo>({ currentSlice: 0, totalSlices: 0 });
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [submittedMetrics, setSubmittedMetrics] = useState<AnnotationSubmitResponse["metrics"]>(null);
+  const [aiResult, setAiResult] = useState<AiResult | null>(null);
+  const authSession = getAuthSession();
 
   const assignmentQuery = useQuery({
     queryKey: ["expertAssignment", assignmentId],
@@ -104,6 +109,11 @@ export function ExpertAnnotationPage() {
   });
   const tumorTypesQuery = useQuery({ queryKey: ["tumorTypes"], queryFn: getTumorTypes });
   const whoGradesQuery = useQuery({ queryKey: ["whoGrades"], queryFn: getWhoGrades });
+  const isAiPoweredExpert = authSession?.user.role === "AI_POWERED_EXPERT";
+  const activeSessionCase = useMemo(
+    () => (expertSessionQuery.data?.cases ?? []).find((item) => item.assignmentId === assignmentId) ?? null,
+    [expertSessionQuery.data?.cases, assignmentId],
+  );
 
   const startMutation = useMutation({
     mutationFn: () => startAnnotation(assignmentId ?? ""),
@@ -198,6 +208,43 @@ export function ExpertAnnotationPage() {
     },
   });
 
+  const runAiMutation = useMutation({
+    mutationFn: (forceRerun: boolean) => {
+      if (!assignmentQuery.data?.expertSessionId || !activeSessionCase?.caseId) {
+        throw new Error("Missing expert session case");
+      }
+      return runAiDiagnosisForSessionCase({
+        sessionId: assignmentQuery.data.expertSessionId,
+        caseId: activeSessionCase.caseId,
+        sliceIndices: assignmentQuery.data.annotationSliceIndices,
+        forceRerun,
+      });
+    },
+    onSuccess: (response) => {
+      setAiResult(response);
+      if (response.classification?.tumorTypeId) {
+        dispatch({ type: "SET_TUMOR_TYPE_ID", value: response.classification.tumorTypeId });
+      }
+      if (response.grading?.whoGradeId) {
+        dispatch({ type: "SET_WHO_GRADE_ID", value: response.grading.whoGradeId });
+      }
+      setStatusMessage("AI diagnosis loaded. You can review and edit the mask.");
+      void queryClient.invalidateQueries({ queryKey: ["expertAssignment", assignmentId] });
+      void queryClient.invalidateQueries({ queryKey: ["expertSession", assignmentQuery.data?.expertSessionId] });
+    },
+  });
+  const finishSessionMutation = useMutation({
+    mutationFn: () => finishExpertSession(assignmentQuery.data?.expertSessionId ?? ""),
+    onSuccess: () => {
+      setStatusMessage("Session finished.");
+      void queryClient.invalidateQueries({ queryKey: ["expertSession", assignmentQuery.data?.expertSessionId] });
+      void queryClient.invalidateQueries({ queryKey: ["expertSessions"] });
+      if (assignmentQuery.data?.expertSessionId) {
+        navigate(`/expert/sessions/${assignmentQuery.data.expertSessionId}`);
+      }
+    },
+  });
+
   useEffect(() => {
     if (assignmentQuery.data && !assignmentQuery.data.readOnly && assignmentQuery.data.status !== "SUBMITTED" && !startRequestedRef.current) {
       startRequestedRef.current = true;
@@ -219,6 +266,15 @@ export function ExpertAnnotationPage() {
       setStartedAt(null);
       setTimerState("SUBMITTED");
     }
+    if (assignmentQuery.data?.aiResult) {
+      setAiResult(assignmentQuery.data.aiResult);
+      if (!assignmentQuery.data.expertFinalTumorTypeId && assignmentQuery.data.aiResult.classification?.tumorTypeId) {
+        dispatch({ type: "SET_TUMOR_TYPE_ID", value: assignmentQuery.data.aiResult.classification.tumorTypeId });
+      }
+      if (!assignmentQuery.data.expertFinalGradeId && assignmentQuery.data.aiResult.grading?.whoGradeId) {
+        dispatch({ type: "SET_WHO_GRADE_ID", value: assignmentQuery.data.aiResult.grading.whoGradeId });
+      }
+    }
   }, [assignmentQuery.data]);
 
   useEffect(() => {
@@ -231,6 +287,7 @@ export function ExpertAnnotationPage() {
     setSliceInfo({ currentSlice: 0, totalSlices: 0 });
     setStatusMessage(null);
     setSubmittedMetrics(null);
+    setAiResult(null);
     dispatch({ type: "RESET" });
   }, [assignmentId]);
 
@@ -248,7 +305,6 @@ export function ExpertAnnotationPage() {
   const handleMaskChanged = useCallback((hasMask: boolean) => dispatch({ type: "SET_MASK_EXISTS", value: hasMask }), []);
 
   function handleStrokeComplete(tool: SegmentationTool): void {
-    dispatch({ type: "SET_MASK_EXISTS", value: true });
     dispatch({ type: "INCREMENT", counter: tool === "ERASER" ? "eraseCount" : "brushDrawCount" });
   }
 
@@ -261,18 +317,6 @@ export function ExpertAnnotationPage() {
   function handleRedo(): void {
     if (viewerRef.current?.redo()) {
       dispatch({ type: "INCREMENT", counter: "redoCount" });
-    }
-  }
-
-  function clearCurrentSlice(): void {
-    if (window.confirm("Clear the segmentation mask on the current slice?") && viewerRef.current?.clearCurrentSlice()) {
-      setStatusMessage("Current slice mask cleared.");
-    }
-  }
-
-  function clearFullMask(): void {
-    if (window.confirm("Clear the full 3D segmentation mask for every slice?") && viewerRef.current?.clearFullMask()) {
-      setStatusMessage("Full mask cleared.");
     }
   }
 
@@ -322,13 +366,27 @@ export function ExpertAnnotationPage() {
   const currentSessionIndex = sessionCases.findIndex((item) => item.assignmentId === assignment.assignmentId);
   const previousSessionCase = currentSessionIndex > 0 ? sessionCases[currentSessionIndex - 1] : null;
   const nextSessionCase = currentSessionIndex >= 0 && currentSessionIndex < sessionCases.length - 1 ? sessionCases[currentSessionIndex + 1] : null;
-  const perSliceDice = submittedMetrics?.perSliceDice ?? [];
-  const perSliceAverage = perSliceDice.length > 0 ? perSliceDice.reduce((sum, item) => sum + item.diceScore, 0) / perSliceDice.length : null;
-  const bestSlice = perSliceDice.length > 0 ? perSliceDice.reduce((best, item) => (item.diceScore > best.diceScore ? item : best), perSliceDice[0]) : null;
-  const worstSlice = perSliceDice.length > 0 ? perSliceDice.reduce((worst, item) => (item.diceScore < worst.diceScore ? item : worst), perSliceDice[0]) : null;
+  const sessionCasesWithCurrentState = sessionCases.map((item) =>
+    item.assignmentId === assignment.assignmentId && (submittedMetrics || isReadOnly) ? { ...item, status: "SUBMITTED" as const, readOnly: true } : item,
+  );
+  const allSessionCasesSubmitted =
+    sessionCasesWithCurrentState.length > 0 &&
+    sessionCasesWithCurrentState.every((item) => item.status === "SUBMITTED" || item.status === "APPROVED");
+  const initialMaskDownloadUrl = assignment.finalSegmentationDownloadUrl ?? assignment.draftSegmentationDownloadUrl ?? aiResult?.segmentation?.downloadUrl ?? null;
+  const initialMaskFileId = assignment.finalSegmentationFileId ?? assignment.draftSegmentationFileId ?? aiResult?.segmentation?.storageObjectId ?? null;
+  const initialMaskSource = assignment.finalSegmentationDownloadUrl
+    ? "final"
+    : assignment.draftSegmentationDownloadUrl
+      ? "draft"
+      : aiResult?.segmentation?.downloadUrl
+        ? "ai"
+        : null;
+  const visibleTumorTypes = (tumorTypesQuery.data ?? []).filter(
+    (tumorType) => !["GLIOMA", "MENINGIOMA", "PITUITARY", "OTHER"].includes(tumorType.code),
+  );
 
   return (
-    <main className="flex min-h-[calc(100vh-4rem)] flex-col">
+    <main className="flex h-[calc(100vh-4rem)] flex-col overflow-hidden">
       <div className="flex flex-col gap-3 border-b border-clinical-line bg-white px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="text-xl font-semibold text-clinical-ink">{assignment.caseId}</h2>
@@ -350,13 +408,18 @@ export function ExpertAnnotationPage() {
               </Button>
               <Button onClick={handleSubmit} disabled={submitMutation.isPending || !sessionId || Boolean(submittedMetrics)}>
                 <Send className="h-4 w-4" />
-                Submit final
+                Submit case
               </Button>
             </>
           )}
           {nextSessionCase && submittedMetrics && (
             <Button variant="secondary" onClick={() => navigate(`/expert/annotation/${nextSessionCase.assignmentId}`)}>
               Next case
+            </Button>
+          )}
+          {assignment.expertSessionId && allSessionCasesSubmitted && (
+            <Button onClick={() => finishSessionMutation.mutate()} disabled={finishSessionMutation.isPending}>
+              Submit Final Session
             </Button>
           )}
           <Button variant="secondary" onClick={() => navigate("/expert/dashboard")}>
@@ -366,8 +429,8 @@ export function ExpertAnnotationPage() {
         </div>
       </div>
 
-      <div className="grid flex-1 grid-cols-1 lg:grid-cols-[18rem_minmax(0,1fr)_22rem]">
-        <aside className="border-r border-clinical-line bg-white">
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[18rem_minmax(0,1fr)_22rem]">
+        <aside className="min-h-0 overflow-y-auto border-r border-clinical-line bg-white">
           {sessionCases.length > 0 && (
             <section className="border-b border-clinical-line p-4">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-clinical-muted">Session cases</h2>
@@ -411,10 +474,6 @@ export function ExpertAnnotationPage() {
             onToolChange={(value) => dispatch({ type: "SET_TOOL", value })}
             onBrushSizeChange={(value) => dispatch({ type: "SET_BRUSH_SIZE", value })}
             onMaskOpacityChange={(value) => dispatch({ type: "SET_MASK_OPACITY", value })}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
-            onClearMask={clearCurrentSlice}
-            onClearFullMask={clearFullMask}
             disabled={isReadOnly}
           />
         </aside>
@@ -422,8 +481,9 @@ export function ExpertAnnotationPage() {
         <NiftiSliceViewer
           ref={viewerRef}
           files={assignment.files}
-          initialMaskDownloadUrl={assignment.finalSegmentationDownloadUrl ?? assignment.draftSegmentationDownloadUrl ?? null}
-          initialMaskFileId={assignment.finalSegmentationFileId ?? assignment.draftSegmentationFileId ?? null}
+          initialMaskDownloadUrl={initialMaskDownloadUrl}
+          initialMaskFileId={initialMaskFileId}
+          initialMaskSource={initialMaskSource}
           sliceStart={assignment.annotationSliceStart}
           sliceEnd={assignment.annotationSliceEnd}
           sliceIndices={assignment.annotationSliceIndices}
@@ -432,15 +492,32 @@ export function ExpertAnnotationPage() {
           brushSize={state.brushSize}
           overlayOpacity={state.maskOpacity}
           readOnly={isReadOnly}
+          onToolChange={(value) => dispatch({ type: "SET_TOOL", value })}
+          onBrushSizeChange={(value) => dispatch({ type: "SET_BRUSH_SIZE", value })}
           onStrokeComplete={handleStrokeComplete}
           onMaskChanged={handleMaskChanged}
           onSliceInfoChange={handleSliceInfoChange}
           onSliceNavigation={handleSliceNavigation}
+          onUndoRequest={handleUndo}
+          onRedoRequest={handleRedo}
         />
 
-        <aside className="border-l border-clinical-line bg-white p-5">
+        <aside className="min-h-0 overflow-y-auto border-l border-clinical-line bg-white p-5">
+          {isAiPoweredExpert && assignment.expertSessionId && (
+            <div className="mb-6">
+              <AIDiagnosisPanel
+                aiResult={aiResult}
+                running={runAiMutation.isPending}
+                disabled={isReadOnly}
+                error={runAiMutation.error instanceof Error ? runAiMutation.error.message : null}
+                onRun={() => runAiMutation.mutate(false)}
+                onRerun={() => runAiMutation.mutate(true)}
+              />
+            </div>
+          )}
+
           <DiagnosticForm
-            tumorTypes={tumorTypesQuery.data ?? []}
+            tumorTypes={visibleTumorTypes}
             whoGrades={whoGradesQuery.data ?? []}
             selectedTumorTypeId={state.selectedTumorTypeId}
             selectedWhoGradeId={state.selectedWhoGradeId}
@@ -450,97 +527,6 @@ export function ExpertAnnotationPage() {
             disabled={isReadOnly}
           />
 
-          {submittedMetrics && (
-            <section className="mt-6 rounded-md border border-clinical-line bg-clinical-panel p-4 text-sm">
-              <p className="font-semibold text-clinical-ink">Performance metrics</p>
-              <dl className="mt-3 space-y-2">
-                <div className="flex justify-between gap-3">
-                  <dt className="text-clinical-muted">Dice</dt>
-                  <dd className="font-medium">{submittedMetrics.diceScore?.toFixed(3) ?? "-"}</dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-clinical-muted">IoU</dt>
-                  <dd className="font-medium">{submittedMetrics.iouScore?.toFixed(3) ?? "-"}</dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-clinical-muted">Precision</dt>
-                  <dd className="font-medium">{submittedMetrics.precisionScore?.toFixed(3) ?? "-"}</dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-clinical-muted">Recall</dt>
-                  <dd className="font-medium">{submittedMetrics.recallScore?.toFixed(3) ?? "-"}</dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-clinical-muted">Classification</dt>
-                  <dd className="font-medium">
-                    {submittedMetrics.classificationCorrect === null || submittedMetrics.classificationCorrect === undefined
-                      ? "-"
-                      : submittedMetrics.classificationCorrect
-                        ? "Correct"
-                        : "Incorrect"}
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-clinical-muted">WHO grade</dt>
-                  <dd className="font-medium">
-                    {submittedMetrics.gradeCorrect === null || submittedMetrics.gradeCorrect === undefined
-                      ? "-"
-                      : submittedMetrics.gradeCorrect
-                        ? "Correct"
-                        : "Incorrect"}
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-clinical-muted">Time/case</dt>
-                  <dd className="font-medium">{submittedMetrics.totalTimeSeconds ? formatDuration(submittedMetrics.totalTimeSeconds) : "-"}</dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-clinical-muted">Time/slice</dt>
-                  <dd className="font-medium">{submittedMetrics.averageTimePerSliceSeconds ? formatDuration(submittedMetrics.averageTimePerSliceSeconds) : "-"}</dd>
-                </div>
-              </dl>
-              {perSliceDice.length > 0 && (
-                <div className="mt-4 border-t border-clinical-line pt-4">
-                  <p className="font-semibold text-clinical-ink">Per-Slice Dice</p>
-                  <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
-                    <span>Avg: {perSliceAverage?.toFixed(3) ?? "-"}</span>
-                    <span>Best: {bestSlice ? `${bestSlice.sliceIndex} (${bestSlice.diceScore.toFixed(3)})` : "-"}</span>
-                    <span>Worst: {worstSlice ? `${worstSlice.sliceIndex} (${worstSlice.diceScore.toFixed(3)})` : "-"}</span>
-                  </div>
-                  <div className="mt-3 max-h-52 overflow-auto rounded-md border border-clinical-line bg-white">
-                    <div className="grid grid-cols-3 gap-2 bg-clinical-panel px-3 py-2 text-xs font-semibold text-clinical-muted">
-                      <span>Slice</span><span>Dice</span><span>Note</span>
-                    </div>
-                    {perSliceDice.map((item) => (
-                      <div key={item.sliceIndex} className="grid grid-cols-3 gap-2 border-t border-clinical-line px-3 py-2 text-xs">
-                        <span>{item.sliceIndex}</span>
-                        <span>{item.diceScore.toFixed(3)}</span>
-                        <span>{item.bothEmpty ? "both empty" : ""}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {nextSessionCase && (
-                <Button className="mt-4 w-full" onClick={() => navigate(`/expert/annotation/${nextSessionCase.assignmentId}`)}>
-                  Continue to next case
-                </Button>
-              )}
-              <Button className="mt-3 w-full" variant="secondary" onClick={() => navigate("/expert/dashboard")}>
-                Back to dashboard
-              </Button>
-            </section>
-          )}
-
-          <section className="mt-6 rounded-md border border-clinical-line p-4 text-xs text-clinical-muted">
-            <p className="font-semibold text-clinical-ink">Interaction counts</p>
-            <p className="mt-2">Brush: {state.interactionCounts.brushDrawCount}</p>
-            <p>Erase: {state.interactionCounts.eraseCount}</p>
-            <p>Undo: {state.interactionCounts.undoCount}</p>
-            <p>Redo: {state.interactionCounts.redoCount}</p>
-            <p>Save: {state.interactionCounts.saveCount}</p>
-            <p>Slice navigation: {state.interactionCounts.sliceNavigationCount}</p>
-          </section>
         </aside>
       </div>
     </main>

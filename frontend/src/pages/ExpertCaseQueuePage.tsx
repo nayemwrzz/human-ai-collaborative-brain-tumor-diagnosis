@@ -23,7 +23,13 @@ export function ExpertCaseQueuePage() {
     },
   });
 
-  const cases = useMemo(() => queueQuery.data ?? [], [queueQuery.data]);
+  const cases = useMemo(
+    () =>
+      [...(queueQuery.data ?? [])].sort((left, right) =>
+        left.caseCode.localeCompare(right.caseCode, undefined, { numeric: true, sensitivity: "base" }),
+      ),
+    [queueQuery.data],
+  );
 
   function toggleCase(caseId: string): void {
     setSelectedCaseIds((current) =>

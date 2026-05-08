@@ -45,6 +45,27 @@ http://localhost:5173/login
 
 During local development, frontend API calls use Vite's `/api` proxy to reach `http://localhost:8000`.
 
+## AI Model Server
+
+The AI-powered expert workflow calls the existing model API in `Model Server/brain_tumor_api`. The main backend does not run model inference itself.
+
+Run the model server separately:
+
+```bash
+cd "Model Server"
+pip install -r brain_tumor_api/requirements.txt
+python -m uvicorn brain_tumor_api.main:app --host 127.0.0.1 --port 8002
+```
+
+Configure the main backend with:
+
+```env
+AI_API_BASE_URL=http://127.0.0.1:8002
+AI_API_TIMEOUT_SECONDS=300
+```
+
+The main backend uses port `8000`; keep the model server on `8002` to avoid a port conflict.
+
 ## Demo Credentials
 
 - `admin@example.com` / `password123`

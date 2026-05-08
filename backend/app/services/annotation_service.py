@@ -2,8 +2,10 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.ai import AiDiagnosticOutput
 from app.models.annotation import AnnotationSession
 from app.models.diagnostic import DiagnosticReview
 from app.models.segmentation import SegmentationVersion
@@ -227,13 +229,30 @@ class AnnotationService:
                 raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Required lookup missing")
 
             version_number = self.segmentation_repository.next_version_number(assignment.id)
+            ai_initial_segmentation = None
+            ai_diagnostic = None
+            if user.role.code == "AI_POWERED_EXPERT" and assignment.ai_run_id is not None:
+                ai_initial_segmentation = self.db.scalar(
+                    select(SegmentationVersion)
+                    .where(
+                        SegmentationVersion.assignment_id == assignment.id,
+                        SegmentationVersion.ai_run_id == assignment.ai_run_id,
+                    )
+                    .order_by(SegmentationVersion.created_at.desc())
+                    .limit(1)
+                )
+                ai_diagnostic = self.db.scalar(
+                    select(AiDiagnosticOutput).where(AiDiagnosticOutput.ai_run_id == assignment.ai_run_id).limit(1)
+                )
             segmentation = self.segmentation_repository.create(
                 SegmentationVersion(
                     assignment_id=assignment.id,
                     session_id=session.id,
                     case_id=assignment.case_id,
                     user_id=user.id,
+                    ai_run_id=assignment.ai_run_id if user.role.code == "AI_POWERED_EXPERT" else None,
                     source_type_id=source_type.id,
+                    parent_segmentation_id=ai_initial_segmentation.id if ai_initial_segmentation else None,
                     storage_object_id=storage_object.id,
                     version_number=version_number,
                     is_final=True,
@@ -256,8 +275,18 @@ class AnnotationService:
                 case_id=assignment.case_id,
                 user_id=user.id,
                 ai_run_id=assignment.ai_run_id if user.role.code == "AI_POWERED_EXPERT" else None,
+                ai_predicted_tumor_type_id=ai_diagnostic.predicted_tumor_type_id if ai_diagnostic else None,
+                ai_tumor_type_confidence=ai_diagnostic.tumor_type_confidence if ai_diagnostic else None,
+                ai_predicted_grade_id=ai_diagnostic.predicted_grade_id if ai_diagnostic else None,
+                ai_grade_confidence=ai_diagnostic.grade_confidence if ai_diagnostic else None,
                 expert_final_tumor_type_id=tumor_type.id,
                 expert_final_grade_id=grade.id,
+                expert_agreed_with_ai_classification=(
+                    ai_diagnostic.predicted_tumor_type_id == tumor_type.id if ai_diagnostic and ai_diagnostic.predicted_tumor_type_id else None
+                ),
+                expert_agreed_with_ai_grade=(
+                    ai_diagnostic.predicted_grade_id == grade.id if ai_diagnostic and ai_diagnostic.predicted_grade_id else None
+                ),
                 notes=notes,
             )
             self.db.add(review)

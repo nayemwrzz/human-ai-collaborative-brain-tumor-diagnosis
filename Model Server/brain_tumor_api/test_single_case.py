@@ -11,7 +11,7 @@ Evaluates one patient case and displays:
 
 Usage:
   python test_single_case.py --case-id BT0001
-  python test_single_case.py --case-id BT0002 --api-url http://127.0.0.1:8000
+  python test_single_case.py --case-id BT0002 --api-url http://127.0.0.1:8002
 """
 
 import argparse
@@ -32,7 +32,7 @@ import matplotlib.patches as mpatches
 # Configuration
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-DEFAULT_API_URL = "http://127.0.0.1:8000"
+DEFAULT_API_URL = "http://127.0.0.1:8002"
 DEFAULT_DATASET_ROOT = Path(r"D:\thesis_pipeline\UTSW-Glioma")
 DEFAULT_METADATA_PATH = Path(r"D:\thesis_pipeline\UTSW_Glioma_Metadata-2-1.tsv")
 

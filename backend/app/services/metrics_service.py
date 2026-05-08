@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.security import can_read_assignment
 from app.models.annotation import AnnotationSession
 from app.models.assignment import Assignment
+from app.models.ai import AiDiagnosticOutput, AiRun
 from app.models.diagnostic import DiagnosticReview
 from app.models.lookup import WhoGrade
 from app.models.metrics import DiagnosticMetric, ExperimentResult, SegmentationMetric, TimeEfficiencyMetric
@@ -132,6 +133,8 @@ class MetricsService:
                     true_negative_voxels=values["true_negative_voxels"],
                     calculation_version="nibabel-v1",
                     metadata_json={
+                        "metric_source": "AI_ASSISTED_REVIEWED" if assignment.ai_run_id else "HUMAN_MANUAL",
+                        "ai_run_id": str(assignment.ai_run_id) if assignment.ai_run_id else None,
                         "shape": values["shape"],
                         "metric_slice_start": min(slice_indices),
                         "metric_slice_end": max(slice_indices),
@@ -169,6 +172,8 @@ class MetricsService:
                 ),
                 calculation_version="dev-v1",
                 metadata_json={
+                    "metric_source": "AI_ASSISTED_REVIEWED" if assignment.ai_run_id else "HUMAN_MANUAL",
+                    "ai_run_id": str(assignment.ai_run_id) if assignment.ai_run_id else None,
                     "expert_session_id": assignment_metadata.get("expert_session_id"),
                     "expert_session_name": assignment_metadata.get("expert_session_name"),
                 },
@@ -244,6 +249,118 @@ class MetricsService:
             total_time_seconds=total_elapsed,
             average_time_per_slice_seconds=average_time_per_slice,
             per_slice_dice=values["per_slice_dice"] if segmentation_metric else [],
+            segmentation_metric_id=segmentation_metric.id if segmentation_metric else None,
+            diagnostic_metric_id=diagnostic_metric.id,
+        )
+
+    def calculate_ai_only_metrics(
+        self,
+        *,
+        assignment: Assignment,
+        ai_run: AiRun,
+        ai_segmentation: SegmentationVersion,
+        ai_diagnostic: AiDiagnosticOutput | None,
+        slice_indices: Sequence[int],
+        commit: bool = True,
+    ) -> MetricResultRead:
+        reference_segmentation = self.segmentation_repository.active_reference_for_case(assignment.case_id)
+        segmentation_metric: SegmentationMetric | None = None
+        values: dict | None = None
+        metadata = assignment.metadata_json or {}
+
+        if reference_segmentation is not None:
+            values = self._calculate_segmentation_values(
+                ai_segmentation.storage_object.object_key,
+                reference_segmentation.storage_object.object_key,
+                slice_indices=slice_indices,
+            )
+            segmentation_metric = self.metrics_repository.add_segmentation_metric(
+                SegmentationMetric(
+                    case_id=assignment.case_id,
+                    assignment_id=assignment.id,
+                    user_id=assignment.user_id,
+                    study_arm_id=assignment.study_arm_id,
+                    predicted_segmentation_id=ai_segmentation.id,
+                    reference_segmentation_id=reference_segmentation.id,
+                    label_value=1,
+                    label_name="tumor",
+                    dice_score=Decimal(str(values["dice_score"])),
+                    iou_score=Decimal(str(values["iou_score"])),
+                    sensitivity=Decimal(str(values["recall_score"])),
+                    precision_score=Decimal(str(values["precision_score"])),
+                    recall_score=Decimal(str(values["recall_score"])),
+                    f1_score=Decimal(str(values["dice_score"])),
+                    volume_predicted_ml=Decimal(str(values["volume_predicted_ml"])),
+                    volume_reference_ml=Decimal(str(values["volume_reference_ml"])),
+                    volume_difference_ml=Decimal(str(values["volume_difference_ml"])),
+                    volume_difference_percent=Decimal(str(values["volume_difference_percent"])),
+                    false_positive_voxels=values["false_positive_voxels"],
+                    false_negative_voxels=values["false_negative_voxels"],
+                    true_positive_voxels=values["true_positive_voxels"],
+                    true_negative_voxels=values["true_negative_voxels"],
+                    calculation_version="nibabel-v1",
+                    metadata_json={
+                        "metric_source": "AI_ONLY",
+                        "ai_run_id": str(ai_run.id),
+                        "shape": values["shape"],
+                        "affine_compatible": values["affine_compatible"],
+                        "metric_slice_start": min(slice_indices),
+                        "metric_slice_end": max(slice_indices),
+                        "metric_slice_indices": list(slice_indices),
+                        "metric_scope": "selected_explicit_slices_only",
+                        "per_slice_dice": values["per_slice_dice"],
+                        "expert_session_id": metadata.get("expert_session_id"),
+                        "expert_session_name": metadata.get("expert_session_name"),
+                    },
+                )
+            )
+
+        predicted_grade = self.db.get(WhoGrade, ai_diagnostic.predicted_grade_id) if ai_diagnostic else None
+        reference_grade = self.db.get(WhoGrade, assignment.case.ground_truth_grade_id) if assignment.case.ground_truth_grade_id else None
+        diagnostic_metric = self.metrics_repository.add_diagnostic_metric(
+            DiagnosticMetric(
+                case_id=assignment.case_id,
+                assignment_id=assignment.id,
+                user_id=assignment.user_id,
+                study_arm_id=assignment.study_arm_id,
+                ai_run_id=ai_run.id,
+                predicted_tumor_type_id=ai_diagnostic.predicted_tumor_type_id if ai_diagnostic else None,
+                reference_tumor_type_id=assignment.case.ground_truth_tumor_type_id,
+                classification_correct=classification_correct(
+                    ai_diagnostic.predicted_tumor_type_id if ai_diagnostic else None,
+                    assignment.case.ground_truth_tumor_type_id,
+                ),
+                predicted_grade_id=ai_diagnostic.predicted_grade_id if ai_diagnostic else None,
+                reference_grade_id=assignment.case.ground_truth_grade_id,
+                grading_correct=grade_correct(ai_diagnostic.predicted_grade_id if ai_diagnostic else None, assignment.case.ground_truth_grade_id),
+                grade_absolute_error=grade_absolute_error(
+                    predicted_grade.numeric_grade if predicted_grade else None,
+                    reference_grade.numeric_grade if reference_grade else None,
+                ),
+                calculation_version="dev-v1",
+                metadata_json={
+                    "metric_source": "AI_ONLY",
+                    "ai_run_id": str(ai_run.id),
+                    "expert_session_id": metadata.get("expert_session_id"),
+                    "expert_session_name": metadata.get("expert_session_name"),
+                },
+            )
+        )
+        if commit:
+            self.db.commit()
+        return MetricResultRead(
+            assignment_id=str(assignment.id),
+            dice_score=float(segmentation_metric.dice_score) if segmentation_metric and segmentation_metric.dice_score is not None else None,
+            iou_score=float(segmentation_metric.iou_score) if segmentation_metric and segmentation_metric.iou_score is not None else None,
+            precision_score=float(segmentation_metric.precision_score) if segmentation_metric and segmentation_metric.precision_score is not None else None,
+            recall_score=float(segmentation_metric.recall_score) if segmentation_metric and segmentation_metric.recall_score is not None else None,
+            volume_difference=float(segmentation_metric.volume_difference_ml) if segmentation_metric and segmentation_metric.volume_difference_ml is not None else None,
+            classification_correct=diagnostic_metric.classification_correct,
+            grade_correct=diagnostic_metric.grading_correct,
+            grade_absolute_error=diagnostic_metric.grade_absolute_error,
+            total_time_seconds=float(ai_run.total_processing_time_seconds) if ai_run.total_processing_time_seconds is not None else None,
+            average_time_per_slice_seconds=None,
+            per_slice_dice=values["per_slice_dice"] if values else [],
             segmentation_metric_id=segmentation_metric.id if segmentation_metric else None,
             diagnostic_metric_id=diagnostic_metric.id,
         )

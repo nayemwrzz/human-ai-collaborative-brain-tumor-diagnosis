@@ -72,6 +72,9 @@ checkpoints/
 runs/
 wandb/
 mlruns/
+batch_inference_outputs/
+Model Server/batch_inference_outputs/
+Model Server/brain_tumor_api/models/
 
 # Research notebooks and local data exports
 *.ipynb
